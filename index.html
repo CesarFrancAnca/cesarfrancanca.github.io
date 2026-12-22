@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lector en voz alta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f5fbf">
+<meta name="claude:search" content="Lector gratuito que lee en voz alta archivos PDF, Word y texto. Se abre un documento o se pega texto, se elige voz y velocidad y se escucha, con la frase actual resaltada. Alternativa sencilla de texto a voz.">
+<style>
+:root{color-scheme:light;--f:#eef3f8;--t:#14233b;--s:#fff;--a:#1f5fbf;--m:#ffe27a;--mt:#14233b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--f:#101827;--t:#e8eef7;--s:#1b263a;--a:#8ab4ff;--m:#f2d25c}}
+:root[data-theme=dark]{color-scheme:dark;--f:#101827;--t:#e8eef7;--s:#1b263a;--a:#8ab4ff;--m:#f2d25c}
+body{margin:0;background:var(--f);color:var(--t);font:18px/1.6 system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:1rem}
+h1{font-size:1.6rem;margin:.5rem 0}
+button,select,textarea,.abrir{font:inherit;color:var(--t);background:var(--s);border:2px solid var(--a);border-radius:.6rem;padding:.55rem .9rem}
+.abrir{display:block;text-align:center;font-weight:700;cursor:pointer}
+.abrir input{display:block;width:100%;margin-top:.4rem;font-size:.85rem}
+textarea,select{box-sizing:border-box;width:100%;margin-top:.7rem}
+.fila{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem}
+.fila button{flex:1}
+#texto{background:var(--s);border-radius:.6rem;padding:1rem;margin-top:1rem}
+#texto span{cursor:pointer}
+#texto .on{background:var(--m);color:var(--mt)}
+button,select,.abrir{min-height:3.5rem}
+#barra{position:sticky;bottom:env(safe-area-inset-bottom,0px);background:var(--f);padding:.5rem 0;border-top:2px solid var(--a)}
+#barra .fila{margin:0;flex-wrap:nowrap}
+#barra button{padding:.4rem;font-weight:700}
+#play{background:var(--a);color:var(--s)}
+#texto{font-size:var(--letra,1.1rem);overflow-wrap:anywhere}
+input[type=range]{flex:1;min-height:3rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Lector en voz alta</h1>
+<label class="abrir">Abrir un PDF, Word (.docx) o texto
+<input type="file" id="archivo" accept=".pdf,.docx,.txt,.md"></label>
+<textarea id="pegar" rows="3" placeholder="O pega aquí tu texto"></textarea>
+<label class="fila">Tamaño de letra <input type="range" id="letra" min="1" max="2.4" step="0.2" value="1.2"></label>
+<select id="voz" aria-label="Voz"></select>
+<label class="fila">Velocidad <input type="range" id="vel" min="0.5" max="2" step="0.1" value="1"></label>
+<p id="estado" role="status">Elige un documento para empezar.</p>
+<div id="texto" hidden></div>
+<p><a href="privacidad.html" style="color:var(--a)">Política de privacidad</a></p>
+<div id="barra">
+<div class="fila">
+<button id="ant">Anterior</button>
+<button id="play">Escuchar</button>
+<button id="sig">Siguiente</button>
+</div></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), voz=window.speechSynthesis;
+let frases=[], i=0, activo=false, turno=0, voces=[], carga=0, clave='', previo=null, candado=null;
+const leer=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const guardar=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+function huella(t){let h=5381;for(let k=0;k<t.length;k++)h=(h*33^t.charCodeAt(k))>>>0;return 'pos:'+h+':'+t.length}
+const pausa=()=>new Promise(r=>setTimeout(r));
+async function despierta(){try{candado=await navigator.wakeLock.request('screen')}catch(e){}}
+function cargarVoces(){
+  if(!voz)return;
+  const antes=$('voz').value;
+  voces=voz.getVoices().slice().sort((a,b)=>puntos(b)-puntos(a));
+  $('voz').replaceChildren(...voces.map(v=>new Option(v.name+' ('+v.lang+')',v.name)));
+  if(voces.some(v=>v.name===antes))$('voz').value=antes;
+}
+function puntos(v){return (/^es/i.test(v.lang)?4:0)+(/natural|neural|google|premium|enhanced|mejorad/i.test(v.name)?2:0)}
+cargarVoces(); if(voz)voz.onvoiceschanged=cargarVoces;
+function parar(){if(candado){candado.release().catch(()=>{});candado=null}activo=false;turno++;if(voz)voz.cancel();$('play').textContent='Escuchar'}
+function marcar(){
+  const n=$('texto').children[i];
+  if(previo)previo.classList.remove('on');
+  if(n){n.classList.add('on');n.scrollIntoView({block:'center'});previo=n}
+  $('estado').textContent='Frase '+(i+1)+' de '+frases.length;
+  if(clave)guardar(clave,i);
+}
+function hablar(){
+  if(!voz){$('estado').textContent='Este navegador no puede leer en voz alta. Prueba con Chrome o Safari.';return}
+  voz.cancel(); if(!candado)despierta(); const mio=++turno; activo=true; $('play').textContent='Pausar'; marcar();
+  const u=new SpeechSynthesisUtterance(frases[i]);
+  const v=voces.find(v=>v.name===$('voz').value);
+  if(v){u.voice=v;u.lang=v.lang}else u.lang='es-ES';
+  u.rate=+$('vel').value;
+  u.onend=()=>{if(mio!==turno)return; if(i<frases.length-1){i++;hablar()}else{parar();i=0;guardar(clave,0)}};
+  u.onerror=()=>{if(mio!==turno)return;parar();$('estado').textContent='No se pudo reproducir la voz. Prueba con otra voz.'};
+  voz.speak(u);
+}
+async function mostrar(t){
+  parar(); i=0; previo=null; const mia=carga, caja=$('texto');
+  frases=(t.replace(/\s+/g,' ').match(/[^.!?]+[.!?]*\s*|[.!?]+\s*/g)||[]).flatMap(f=>f.match(/.{1,220}(\s|$)|.{1,220}/g)||[]).filter(f=>f.trim());
+  clave=frases.length?huella(t):'';
+  caja.replaceChildren(); caja.hidden=!frases.length;
+  for(let k=0;k<frases.length;k+=300){
+    const g=document.createDocumentFragment();
+    frases.slice(k,k+300).forEach((f,j)=>{const x=document.createElement('span');x.textContent=f+' ';x.onclick=()=>{i=k+j;hablar()};g.append(x)});
+    caja.append(g);
+    $('estado').textContent='Preparando el texto… '+Math.round(caja.children.length*100/frases.length)+' %';
+    await pausa(); if(mia!==carga)return;
+  }
+  if(!frases.length){$('estado').textContent='No encontré texto. Los PDF escaneados (fotos) aún no se pueden leer.';return}
+  const g=+leer(clave)||0;
+  if(!activo&&g>0&&g<frases.length){i=g;marcar();$('estado').textContent='Continúas en la frase '+(g+1)+' de '+frases.length+'.'}
+  else if(!activo)$('estado').textContent='Listo. Toca Escuchar o cualquier frase.';
+}
+$('archivo').onchange=async e=>{
+  const a=e.target.files[0]; if(!a)return;
+  const mia=++carga; await mostrar(''); $('estado').textContent='Abriendo…';
+  try{
+    let t='';
+    if(/\.pdf$/i.test(a.name)){
+      const doc=await pdfjsLib.getDocument({data:await a.arrayBuffer()}).promise;
+      for(let p=1;p<=doc.numPages;p++){
+        const c=await (await doc.getPage(p)).getTextContent();
+        if(mia!==carga)return;
+        $('estado').textContent='Leyendo página '+p+' de '+doc.numPages+'…';
+        t+=c.items.map(x=>x.str+(x.hasEOL?' ':'')).join('')+' ';
+      }
+    }else if(/\.docx$/i.test(a.name)){
+      t=(await mammoth.extractRawText({arrayBuffer:await a.arrayBuffer()})).value;
+    }else if(/\.(txt|md)$/i.test(a.name)){
+      t=await a.text();
+    }else{$('estado').textContent='Ese tipo de archivo aún no se puede leer. Usa PDF, .docx o .txt.';return}
+    if(mia===carga)mostrar(t);
+  }catch(err){if(mia===carga)$('estado').textContent='No pude abrir el archivo. Puede estar dañado o tener contraseña.'}
+  e.target.value='';
+};
+let espera;
+$('pegar').oninput=e=>{clearTimeout(espera);parar();const v=e.target.value;espera=setTimeout(()=>{carga++;mostrar(v)},600)};
+$('play').onclick=()=>{if(activo)parar();else if(frases.length)hablar()};
+function saltar(d){if(!frases.length)return;i=Math.max(0,Math.min(frases.length-1,i+d));activo?hablar():marcar()}
+$('ant').onclick=()=>saltar(-1); $('sig').onclick=()=>saltar(1);
+$('voz').onchange=$('vel').onchange=()=>{if(activo)hablar()};
+const letra=v=>document.documentElement.style.setProperty('--letra',v+'rem');
+$('letra').value=leer('letra')||1.2; letra($('letra').value);
+$('letra').oninput=e=>{letra(e.target.value);guardar('letra',e.target.value)};
+$('vel').value=leer('vel')||1;
+$('vel').addEventListener('change',()=>guardar('vel',$('vel').value));
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
