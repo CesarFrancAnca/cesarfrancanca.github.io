@@ -31,17 +31,40 @@ button,select,.abrir{min-height:3.5rem}
 #play{background:var(--a);color:var(--s)}
 #texto{font-size:var(--letra,1.1rem);overflow-wrap:anywhere}
 input[type=range]{flex:1;min-height:3rem}
+h1{font-size:1.9rem;line-height:1.2}
+main{padding-bottom:0}
+:focus-visible,.abrir:focus-within{outline:4px solid var(--t);outline-offset:3px}
+.abrir{position:relative;background:var(--a);color:var(--s);font-size:1.35rem;padding:1.3rem;border-radius:1rem}
+.abrir input{position:absolute;opacity:0;width:1px;height:1px;left:50%}
+.abrir small{display:block;font-size:1rem;font-weight:400}
+details{margin-top:1rem;background:var(--s);border-radius:1rem;padding:.3rem 1rem}
+summary{cursor:pointer;font-weight:700;padding:.7rem 0}
+details .fila{align-items:center}
+details button{flex:1}
+details select,details button{background:var(--f)}
+#estado{font-weight:700}
+#texto{line-height:1.9}
+#texto .on{border-radius:.3rem;text-decoration:underline}
+#barra button{min-height:4.2rem;font-size:1.15rem}
+#barra #play{flex:1.6;font-size:1.35rem}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
 <h1>Lector en voz alta</h1>
-<label class="abrir">Abrir un PDF, Word (.docx) o texto
+<label class="abrir">📂 Abrir documento<small>PDF, Word o texto</small>
 <input type="file" id="archivo" accept=".pdf,.docx,.txt,.md"></label>
-<textarea id="pegar" rows="3" placeholder="O pega aquí tu texto"></textarea>
+<details><summary>✏️ Pegar un texto</summary>
+<textarea id="pegar" rows="4" aria-label="Texto para leer" placeholder="Pega aquí tu texto"></textarea></details>
+<details><summary>⚙️ Ajustes de voz y letra</summary>
+<label>Voz<select id="voz"></select></label>
+<label class="fila">Velocidad <input type="range" id="vel" min="0.5" max="2" step="0.1" value="1"><output id="velv"></output></label>
 <label class="fila">Tamaño de letra <input type="range" id="letra" min="1" max="2.4" step="0.2" value="1.2"></label>
-<select id="voz" aria-label="Voz"></select>
-<label class="fila">Velocidad <input type="range" id="vel" min="0.5" max="2" step="0.1" value="1"></label>
+<div class="fila"><button id="tema">Cambiar entre claro y oscuro</button></div></details>
+<details><summary>❓ Cómo usar</summary>
+<p>1. Toca “Abrir documento”.<br>2. Toca “Escuchar”.<br>3. Toca cualquier frase para leer desde ahí.</p></details>
+<div class="fila"><button id="instalar" hidden>📲 Instalar la app</button></div>
 <p id="estado" role="status">Elige un documento para empezar.</p>
 <div id="texto" hidden></div>
 <p><a href="privacidad.html" style="color:var(--a)">Política de privacidad</a></p>
@@ -103,7 +126,7 @@ async function mostrar(t){
     $('estado').textContent='Preparando el texto… '+Math.round(caja.children.length*100/frases.length)+' %';
     await pausa(); if(mia!==carga)return;
   }
-  if(!frases.length){$('estado').textContent='No encontré texto. Los PDF escaneados (fotos) aún no se pueden leer.';return}
+  if(!frases.length){$('estado').textContent=!t&&!$('archivo').files.length?'Elige un documento para empezar.':'No encontré texto. Los PDF escaneados (fotos) aún no se pueden leer.';return}
   const g=+leer(clave)||0;
   if(!activo&&g>0&&g<frases.length){i=g;marcar();$('estado').textContent='Continúas en la frase '+(g+1)+' de '+frases.length+'.'}
   else if(!activo)$('estado').textContent='Listo. Toca Escuchar o cualquier frase.';
@@ -141,6 +164,15 @@ $('letra').value=leer('letra')||1.2; letra($('letra').value);
 $('letra').oninput=e=>{letra(e.target.value);guardar('letra',e.target.value)};
 $('vel').value=leer('vel')||1;
 $('vel').addEventListener('change',()=>guardar('vel',$('vel').value));
+const verVel=()=>$('velv').textContent=(+$('vel').value).toFixed(1)+'×';
+verVel(); $('vel').addEventListener('input',verVel);
+const tema=t=>document.documentElement.dataset.theme=t;
+if(leer('tema'))tema(leer('tema'));
+$('tema').onclick=()=>{const o=document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');const n=o==='dark'?'light':'dark';tema(n);guardar('tema',n)};
+let aviso;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();aviso=e;$('instalar').hidden=false});
+addEventListener('appinstalled',()=>$('instalar').hidden=true);
+$('instalar').onclick=async()=>{if(!aviso)return;aviso.prompt();await aviso.userChoice;aviso=null;$('instalar').hidden=true};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
